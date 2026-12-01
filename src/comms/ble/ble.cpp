@@ -1,16 +1,11 @@
 #include "ble.h"
 
-SemaphoreHandle_t wifiConfigMutex = nullptr;
-NimBLECharacteristic *pTxCharacteristic = nullptr;// 发送特征值对象，用于发送数据到手机
-bool deviceConnected = false;// 是否已连接到手机
-
-String wifiSsid = "";
-String wifiPassword = "";
-volatile bool wifiReadyToConnect = false;
+NimBLECharacteristic *pTxCharacteristic = nullptr;  // 发送特征值对象，用于发送数据到手机
+bool deviceConnected = false;                      // 是否已连接到手机
 
 // -----------------------
 // 功能介绍：
-// 处理手机发送的指令
+// 处理手机写入的数据
 // -----------------------
 class BLECallbacks : public NimBLECharacteristicCallbacks
 {
@@ -19,42 +14,7 @@ class BLECallbacks : public NimBLECharacteristicCallbacks
         String command = pCharacteristic->getValue().c_str();
         command.trim();
 
-        if (command == "wifi")
-        {
-            wifiSsid = "";
-            wifiPassword = "";
-            sendToPhone("name:");
-        }
-        else if (command.startsWith("name:"))
-        {
-            wifiSsid = command.substring(5);
-            wifiSsid.trim();
-            sendToPhone("password:");
-        }
-        else if (command.startsWith("pass:"))
-        {
-            if (wifiConfigMutex != nullptr) xSemaphoreTake(wifiConfigMutex, portMAX_DELAY);
-
-            wifiPassword = command.substring(5);
-            wifiPassword.trim();
-
-            if (wifiSsid.length() == 0 || wifiPassword.length() == 0)
-            {
-                if (wifiConfigMutex != nullptr) xSemaphoreGive(wifiConfigMutex);
-                sendToPhone("配置错误");
-                return;
-            }
-
-            WiFie_SaveCredentials(wifiSsid, wifiPassword);
-            wifiReadyToConnect = true;
-
-            if (wifiConfigMutex != nullptr) xSemaphoreGive(wifiConfigMutex);
-            sendToPhone("正在连接WiFi...");
-        }
-        else
-        {
-            sendToPhone("未知指令");
-        }
+        Serial.println("BLE recv: " + command);
     }
 };
 
@@ -93,47 +53,12 @@ void sendToPhone(String message)
     }
 }
 
-// 处理WiFi配置
-void handleWifiConfig()
-{
-    if (!wifiReadyToConnect)
-    {
-        return;
-    }
-
-    String ssid;
-    String pass;
-
-    if (wifiConfigMutex != nullptr) xSemaphoreTake(wifiConfigMutex, portMAX_DELAY);
-
-    if (!wifiReadyToConnect)
-    {
-        if (wifiConfigMutex != nullptr) xSemaphoreGive(wifiConfigMutex);
-        return;
-    }
-
-    wifiReadyToConnect = false;
-    ssid = wifiSsid;
-    pass = wifiPassword;
-
-    if (wifiConfigMutex != nullptr) xSemaphoreGive(wifiConfigMutex);
-
-    bool ok = WiFie_Init(ssid.c_str(), pass.c_str());
-    sendToPhone(ok ? "WIFI_CONNECTED" : "WIFI_FAILED");
-}
-
 void ble_init()
 {
-    if (wifiConfigMutex == nullptr)
-    {
-        wifiConfigMutex = xSemaphoreCreateMutex();
-    }
-
     NimBLEDevice::init("MyWatch");
 
     NimBLEServer *pServer = NimBLEDevice::createServer();
     pServer->setCallbacks(new MyServerCallbacks());
-
 
     NimBLEService *pService = pServer->createService(SERVICE_UUID);
 
@@ -152,4 +77,3 @@ void ble_init()
 
     Serial.println("蓝牙已开启，等待手机连接...");
 }
-
